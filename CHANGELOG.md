@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **authlib 1.6.12 → 1.9.11**, which closes nine advisories, one of them critical
+  (CVE-2026-96760). The GitHub and OIDC sign-ins now have tests that run the real client,
+  including the sign-ins that must be refused (`tests/test_oauth_login.py`).
+
 ### Fixed
 
 - **The weekly corpus refresh now actually refreshes (#296, #297).** Four faults kept the
