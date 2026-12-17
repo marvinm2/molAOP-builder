@@ -369,3 +369,54 @@ def test_a_partial_run_only_advances_the_sources_it_rebuilt(monkeypatch, tmp_pat
         "wikipathways was not rebuilt; recording its current version would "
         "hide its drift permanently"
     )
+
+
+# --- sources that do not answer at first -------------------------------------
+
+def _snapshots(monkeypatch, *answers):
+    """Each snapshot() call returns the next answer; returns the sleeps made."""
+    queue, sleeps = list(answers), []
+    monkeypatch.setattr(watcher, "snapshot", lambda: queue.pop(0))
+    monkeypatch.setattr(watcher.time, "sleep", sleeps.append)
+    return sleeps
+
+
+_DOWN = {"version": "unavailable", "unavailable": True}
+
+
+def test_an_unavailable_source_is_asked_again(monkeypatch):
+    sleeps = _snapshots(
+        monkeypatch,
+        {"reactome": _DOWN, "aopwiki": {"version": "2026-12-06", "unavailable": False}},
+        # AOP-Wiki failing on the second round must not undo its first answer.
+        {"reactome": {"version": "v98", "unavailable": False}, "aopwiki": _DOWN},
+    )
+    live = watcher.live_versions((1, 2, 3))
+    assert live["reactome"]["version"] == "v98"
+    assert live["aopwiki"]["version"] == "2026-12-06"
+    assert sleeps == [1]
+
+
+def test_retries_stop_after_the_last_delay(monkeypatch):
+    sleeps = _snapshots(monkeypatch, *[{"reactome": _DOWN}] * 3)
+    assert watcher.live_versions((1, 2))["reactome"]["unavailable"]
+    assert sleeps == [1, 2]
+
+
+def test_a_retry_drops_the_cached_failure(monkeypatch):
+    """snapshot() caches failures for 24 h, so a retry without this sees the same one."""
+    watcher.source_versions._CACHE["snapshot"] = {"reactome": _DOWN}
+    _snapshots(monkeypatch, {"reactome": _DOWN}, {"reactome": _DOWN})
+    watcher.live_versions((1,))
+    assert not watcher.source_versions._CACHE
+
+
+@pytest.mark.parametrize("argv,expected", [
+    (["x"], ()), (["x", "--rebuild"], watcher.UPSTREAM_RETRY_DELAYS),
+])
+def test_only_the_unattended_job_waits(monkeypatch, argv, expected):
+    seen = []
+    monkeypatch.setattr(watcher, "compare", lambda delays=(): seen.append(delays) or {})
+    monkeypatch.setattr(sys, "argv", argv)
+    watcher.main()
+    assert seen == [expected]
