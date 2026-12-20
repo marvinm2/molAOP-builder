@@ -34,9 +34,11 @@ import logging
 import os
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
+from src.services import source_versions  # noqa: E402
 from src.services.source_versions import (  # noqa: E402
     _extract_aopwiki,
     _extract_go,
@@ -70,6 +72,11 @@ STORED_PATH = os.path.join(PROJECT_ROOT, "data", "source_versions.json")
 # corpus is not live until it restarts — but restarting on a fixed schedule
 # regardless would drop curator sessions on every week that nothing changed.
 REBUILT_MARKER = os.path.join(PROJECT_ROOT, "data", ".corpus-rebuilt")
+
+# Reactome's API answered 521 at the Monday 04:00 UTC slot on 2026-11-09, 12-07 and
+# 12-14, and the one attempt made then cost a week each time. Just under two hours in
+# total, well before the apply job on Tuesday.
+UPSTREAM_RETRY_DELAYS = (60, 300, 900, 1800, 3600)
 
 # What to rebuild when a source moves, and which artifacts that rebuild
 # rewrites. The artifact list is what the writability preflight checks.
@@ -175,9 +182,32 @@ def stored_identifier(source, entry):
     return str(value) if value else None
 
 
-def compare():
+def live_versions(retry_delays=()):
+    """The live release identifiers, asking again for sources that did not answer.
+
+    Only the unavailable sources take a new value, so a source that answered once
+    keeps its answer if it fails on a later attempt.
+    """
+    live = dict(snapshot())
+    for attempt, delay in enumerate(retry_delays, start=1):
+        missing = sorted(s for s, e in live.items() if e.get("unavailable"))
+        if not missing:
+            break
+        logger.warning(
+            "No answer from %s (attempt %d); asking again in %ds",
+            ", ".join(missing), attempt, delay,
+        )
+        time.sleep(delay)
+        # snapshot() keeps its result for 24 h, failures included.
+        source_versions._CACHE.clear()
+        fresh = snapshot()
+        live.update({s: fresh[s] for s in missing if s in fresh})
+    return live
+
+
+def compare(retry_delays=()):
     """Return {source: (stored, live, drifted)}."""
-    live = snapshot()
+    live = live_versions(retry_delays)
     stored = stored_versions()
     result = {}
     for source, live_entry in live.items():
@@ -280,7 +310,8 @@ def main():
     args = parser.parse_args()
 
     try:
-        comparison = compare()
+        # Waiting only makes sense for the unattended job, not for someone at a prompt.
+        comparison = compare(UPSTREAM_RETRY_DELAYS if args.rebuild else ())
     except Exception as e:
         logger.error("Could not compare source versions: %s", e)
         return 1
