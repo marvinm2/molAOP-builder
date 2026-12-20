@@ -44,11 +44,12 @@ def get_genes_from_ke(
 
     try:
         sparql_query = f"""
-        # ke-genes-query-v2 — returns ncbi+hgnc+symbol triples (Phase 28)
+        # ke-genes-query-v3 — ncbi+hgnc+symbol; NCBI Gene via skos:exactMatch
+        # (AOPWikiRDF --xref-tiers keeps gene xrefs only as SKOS mappings)
         PREFIX aopo: <http://aopkb.org/aop_ontology#>
         PREFIX edam: <http://edamontology.org/>
         PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-        PREFIX owl:  <http://www.w3.org/2002/07/owl#>
+        PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
 
         SELECT DISTINCT ?keid ?hgnc ?symbol ?ncbi
         WHERE {{
@@ -57,7 +58,7 @@ def get_genes_from_ke(
                 rdfs:label ?keid.
             ?gene edam:data_2298 ?hgnc;
                   rdfs:label ?symbol;
-                  owl:sameAs ?ncbi.
+                  skos:exactMatch ?ncbi.
             FILTER(?keid = "{ke_id}")
             FILTER(STRSTARTS(STR(?ncbi), "https://identifiers.org/ncbigene/"))
         }}

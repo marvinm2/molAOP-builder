@@ -95,3 +95,13 @@ def test_returns_empty_list_on_http_error(mock_post):
     mock_post.return_value = _mock_response([], status_code=500)
     result = get_genes_from_ke("KE 55", "http://test/sparql", None)
     assert result == []
+
+
+@patch("src.suggestions.ke_genes.requests.post")
+def test_query_reads_ncbi_through_skos_exact_match(mock_post):
+    """AOPWikiRDF's tiered cross-references keep NCBI Gene only as skos:exactMatch."""
+    mock_post.return_value = _mock_response([])
+    get_genes_from_ke("KE 55", "http://test/sparql", None)
+    query = mock_post.call_args.kwargs["data"]["query"]
+    assert "skos:exactMatch ?ncbi" in query
+    assert "owl:sameAs" not in query
